@@ -9,9 +9,9 @@ type Msg = { role: "user" | "assistant"; content: string; source?: string };
 type ConversationSummary = { id: string; title: string; updatedAt: string };
 
 const EXAMPLES = [
-  "What does a data analyst do?",
+  "What does a data scientist do?",
   "What skills do I need to become a nurse?",
-  "Careers for someone who likes working outdoors?",
+  "What does an electrician do?",
 ];
 
 // Split the saved chats into Today / Yesterday / Earlier for the pane.
