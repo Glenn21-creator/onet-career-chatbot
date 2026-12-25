@@ -2,9 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 
-// One chat message. `source` is optional and will be filled in once the
-// server does the O*NET lookup (steps 7 and 8). For now it stays undefined.
+// One chat message. `source` is the O*NET citation on an assistant reply.
 type Msg = { role: "user" | "assistant"; content: string; source?: string };
+
+// One saved chat as the activity pane lists it.
+type ConversationSummary = { id: string; title: string; updatedAt: string };
 
 const EXAMPLES = [
   "What does a data analyst do?",
@@ -12,12 +14,24 @@ const EXAMPLES = [
   "Careers for someone who likes working outdoors?",
 ];
 
-// Sample history only. Real saving needs a Supabase table, which we build last.
-const HISTORY: { group: string; items: string[] }[] = [
-  { group: "Today", items: ["Skills to become a registered nurse", "Data analyst career path"] },
-  { group: "Yesterday", items: ["Jobs for someone who likes the outdoors", "Electrician requirements"] },
-  { group: "Earlier", items: ["What does a UX designer do?"] },
-];
+// Split the saved chats into Today / Yesterday / Earlier for the pane.
+function groupHistory(items: ConversationSummary[]) {
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfYesterday = startOfToday - 86_400_000;
+  const groups: { group: string; items: ConversationSummary[] }[] = [
+    { group: "Today", items: [] },
+    { group: "Yesterday", items: [] },
+    { group: "Earlier", items: [] },
+  ];
+  for (const it of items) {
+    const t = new Date(it.updatedAt).getTime();
+    if (t >= startOfToday) groups[0].items.push(it);
+    else if (t >= startOfYesterday) groups[1].items.push(it);
+    else groups[2].items.push(it);
+  }
+  return groups.filter((g) => g.items.length > 0);
+}
 
 function Logo() {
   return (
@@ -46,8 +60,12 @@ export default function Home() {
   const [status, setStatus] = useState<"idle" | "sending" | "error">("idle");
   const [expanded, setExpanded] = useState(false); // desktop history pane
   const [mobileOpen, setMobileOpen] = useState(false); // mobile history drawer
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [grouped, setGrouped] = useState<{ group: string; items: ConversationSummary[] }[]>([]);
   const endRef = useRef<HTMLDivElement | null>(null);
   const lastAnswerRef = useRef<HTMLDivElement | null>(null);
+  const clientIdRef = useRef<string | null>(null);
+  const requestSeq = useRef(0); // bumps on every send/switch, to drop stale replies
 
   // When an answer arrives, bring its START into view so the user reads from the
   // top. Otherwise (sending a question, or the typing dots) scroll to the bottom.
@@ -60,23 +78,59 @@ export default function Home() {
     }
   }, [messages, status]);
 
+  // Give this browser a stable anonymous id (no login yet), then load its chats.
+  useEffect(() => {
+    let id = localStorage.getItem("cc_client_id");
+    if (!id) {
+      id = crypto.randomUUID();
+      localStorage.setItem("cc_client_id", id);
+    }
+    clientIdRef.current = id;
+    refreshHistory();
+  }, []);
+
+  // Fetch this browser's saved chats for the activity pane.
+  async function refreshHistory() {
+    const cid = clientIdRef.current;
+    if (!cid) return;
+    try {
+      const res = await fetch("/api/conversations", { headers: { "x-client-id": cid } });
+      if (!res.ok) return;
+      const data = await res.json();
+      setGrouped(groupHistory(data.conversations ?? []));
+    } catch {
+      // A failed history load is not worth interrupting the chat for.
+    }
+  }
+
   // Talk to our own server, which talks to OpenRouter. The browser never sees the key.
   async function callApi(question: string) {
+    const seq = ++requestSeq.current;
     setStatus("sending");
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: question }),
+        body: JSON.stringify({
+          message: question,
+          clientId: clientIdRef.current,
+          conversationId,
+        }),
       });
       if (!res.ok) throw new Error("request failed");
       const data = await res.json();
+      // If the user started or opened another chat while this was in flight,
+      // drop the stale reply so it cannot land in the wrong thread.
+      if (seq !== requestSeq.current) return;
       setMessages((m) => [
         ...m,
         { role: "assistant", content: data.reply ?? "No reply.", source: data.source },
       ]);
+      if (data.conversationId) setConversationId(data.conversationId);
       setStatus("idle");
+      refreshHistory();
     } catch {
+      if (seq !== requestSeq.current) return;
       setStatus("error");
     }
   }
@@ -96,10 +150,34 @@ export default function Home() {
   }
 
   function newChat() {
+    requestSeq.current++; // invalidate any in-flight reply
     setMessages([]);
     setStatus("idle");
     setInput("");
+    setConversationId(null);
     setMobileOpen(false);
+  }
+
+  // Open a saved chat from the pane: load its messages back into the thread.
+  async function openConversation(id: string) {
+    const cid = clientIdRef.current;
+    if (!cid) return;
+    const seq = ++requestSeq.current; // invalidate any in-flight reply before switching
+    setMobileOpen(false);
+    try {
+      const res = await fetch(`/api/conversations?id=${encodeURIComponent(id)}`, {
+        headers: { "x-client-id": cid },
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      // A newer action (another open, or New chat) superseded this one.
+      if (seq !== requestSeq.current) return;
+      setMessages(data.messages ?? []);
+      setConversationId(id);
+      setStatus("idle");
+    } catch {
+      // Ignore; the current chat stays on screen.
+    }
   }
 
   const started = messages.length > 0;
@@ -113,25 +191,31 @@ export default function Home() {
         <Icon d={PLUS} /> New chat
       </button>
       <div className="mt-2 flex-1 overflow-y-auto">
-        {HISTORY.map((g) => (
-          <div key={g.group}>
-            <p className="px-2 pt-4 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted">
-              {g.group}
-            </p>
-            {g.items.map((it) => (
-              <button
-                key={it}
-                className="block w-full truncate rounded-lg px-2.5 py-2 text-left text-[13px] text-muted hover:bg-rail"
-              >
-                {it}
-              </button>
-            ))}
-          </div>
-        ))}
+        {grouped.length === 0 ? (
+          <p className="px-2 pt-6 text-[13px] leading-relaxed text-muted">
+            Your chats will appear here once you ask a question.
+          </p>
+        ) : (
+          grouped.map((g) => (
+            <div key={g.group}>
+              <p className="px-2 pt-4 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted">
+                {g.group}
+              </p>
+              {g.items.map((it) => (
+                <button
+                  key={it.id}
+                  onClick={() => openConversation(it.id)}
+                  className={`block w-full truncate rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-rail ${
+                    it.id === conversationId ? "bg-rail font-medium text-ink" : "text-muted"
+                  }`}
+                >
+                  {it.title}
+                </button>
+              ))}
+            </div>
+          ))
+        )}
       </div>
-      <p className="px-2 pt-2 text-[11px] leading-snug text-muted">
-        Sample history. Saved chats come later.
-      </p>
     </div>
   );
 
