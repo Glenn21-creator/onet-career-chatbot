@@ -136,6 +136,7 @@ npx tsc --noEmit
 - **No pay data.** The loaded tables do not include wages, so the bot says it has no salary information rather than inventing a figure.
 - **History is per browser, not per user.** There is no login. Saved chats are tied to a browser id, so clearing site data loses the list.
 - **Prompt based safety.** The system prompt makes the model stay on task and refuse jailbreaks, but a system prompt is a strong first layer, not a guarantee.
+- **HTTPS comes from the host, not this code.** The server's own call to OpenRouter is HTTPS (the URL is `https://`), but the browser to server leg is encrypted only once the app is deployed to a host that serves it over HTTPS. Running locally it is plain HTTP on `localhost`, which is safe only because that traffic never leaves the machine.
 
 ## Data source and attribution
 
