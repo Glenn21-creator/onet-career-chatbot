@@ -1,69 +1,346 @@
-import Image from "next/image";
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+// One chat message. `source` is optional and will be filled in once the
+// server does the O*NET lookup (steps 7 and 8). For now it stays undefined.
+type Msg = { role: "user" | "assistant"; content: string; source?: string };
+
+const EXAMPLES = [
+  "What does a data analyst do?",
+  "What skills do I need to become a nurse?",
+  "Careers for someone who likes working outdoors?",
+];
+
+// Sample history only. Real saving needs a Supabase table, which we build last.
+const HISTORY: { group: string; items: string[] }[] = [
+  { group: "Today", items: ["Skills to become a registered nurse", "Data analyst career path"] },
+  { group: "Yesterday", items: ["Jobs for someone who likes the outdoors", "Electrician requirements"] },
+  { group: "Earlier", items: ["What does a UX designer do?"] },
+];
+
+function Logo() {
+  return (
+    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-sm font-semibold text-onaccent">
+      C
+    </div>
+  );
+}
+function Icon({ d, className = "h-5 w-5" }: { d: string; className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <path d={d} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+const SEND = "M12 19V5M12 5l-6 6M12 5l6 6";
+const PLUS = "M12 5v14M5 12h14";
+const MENU = "M4 6h16M4 12h16M4 18h16";
+const CHEVRON_R = "m9 6 6 6-6 6";
+const CHEVRON_L = "m15 6-6 6 6 6";
+const CLOSE = "M6 6l12 12M18 6 6 18";
 
 export default function Home() {
+  const [messages, setMessages] = useState<Msg[]>([]);
+  const [input, setInput] = useState("");
+  const [status, setStatus] = useState<"idle" | "sending" | "error">("idle");
+  const [expanded, setExpanded] = useState(false); // desktop history pane
+  const [mobileOpen, setMobileOpen] = useState(false); // mobile history drawer
+  const endRef = useRef<HTMLDivElement | null>(null);
+  const lastAnswerRef = useRef<HTMLDivElement | null>(null);
+
+  // When an answer arrives, bring its START into view so the user reads from the
+  // top. Otherwise (sending a question, or the typing dots) scroll to the bottom.
+  useEffect(() => {
+    const last = messages[messages.length - 1];
+    if (status === "idle" && last?.role === "assistant" && lastAnswerRef.current) {
+      lastAnswerRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+    } else {
+      endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  }, [messages, status]);
+
+  // Talk to our own server, which talks to OpenRouter. The browser never sees the key.
+  async function callApi(question: string) {
+    setStatus("sending");
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: question }),
+      });
+      if (!res.ok) throw new Error("request failed");
+      const data = await res.json();
+      setMessages((m) => [
+        ...m,
+        { role: "assistant", content: data.reply ?? "No reply.", source: data.source },
+      ]);
+      setStatus("idle");
+    } catch {
+      setStatus("error");
+    }
+  }
+
+  function send(text: string) {
+    const q = text.trim();
+    if (!q || status === "sending") return;
+    setInput("");
+    setMessages((m) => [...m, { role: "user", content: q }]);
+    callApi(q);
+  }
+
+  // Resend the last question without adding it to the thread again.
+  function retry() {
+    const lastUser = [...messages].reverse().find((m) => m.role === "user");
+    if (lastUser) callApi(lastUser.content);
+  }
+
+  function newChat() {
+    setMessages([]);
+    setStatus("idle");
+    setInput("");
+    setMobileOpen(false);
+  }
+
+  const started = messages.length > 0;
+
+  const historyPanel = (
+    <div className="flex h-full flex-col p-3">
+      <button
+        onClick={newChat}
+        className="flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2.5 text-sm font-semibold text-ink hover:bg-rail"
+      >
+        <Icon d={PLUS} /> New chat
+      </button>
+      <div className="mt-2 flex-1 overflow-y-auto">
+        {HISTORY.map((g) => (
+          <div key={g.group}>
+            <p className="px-2 pt-4 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted">
+              {g.group}
+            </p>
+            {g.items.map((it) => (
+              <button
+                key={it}
+                className="block w-full truncate rounded-lg px-2.5 py-2 text-left text-[13px] text-muted hover:bg-rail"
+              >
+                {it}
+              </button>
+            ))}
+          </div>
+        ))}
+      </div>
+      <p className="px-2 pt-2 text-[11px] leading-snug text-muted">
+        Sample history. Saved chats come later.
+      </p>
+    </div>
+  );
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
+    <div className="flex h-dvh w-full">
+      {/* Desktop history pane: collapsed rail by default, expandable. */}
+      <aside
+        className={`hidden shrink-0 flex-col border-r border-line bg-surface transition-[width] md:flex ${
+          expanded ? "w-72" : "w-16"
+        }`}
+      >
+        {expanded ? (
+          <div className="flex h-full flex-col">
+            <div className="flex items-center justify-between p-3">
+              <div className="flex items-center gap-2">
+                <Logo />
+                <span className="text-sm font-semibold">CareerCompass</span>
+              </div>
+              <button
+                aria-label="Collapse history"
+                onClick={() => setExpanded(false)}
+                className="rounded-md p-1 text-muted hover:bg-rail"
+              >
+                <Icon d={CHEVRON_L} />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1">{historyPanel}</div>
+          </div>
+        ) : (
+          <div className="flex flex-col items-center gap-5 py-4">
+            <Logo />
+            <button
+              aria-label="New chat"
+              onClick={newChat}
+              className="rounded-full p-2 text-muted hover:bg-rail"
             >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
+              <Icon d={PLUS} />
+            </button>
+            <button
+              aria-label="Expand history"
+              onClick={() => setExpanded(true)}
+              className="rounded-full p-2 text-muted hover:bg-rail"
             >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+              <Icon d={CHEVRON_R} />
+            </button>
+          </div>
+        )}
+      </aside>
+
+      {/* Mobile history drawer. */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-40 md:hidden">
+          <div className="absolute inset-0 bg-black/30" onClick={() => setMobileOpen(false)} />
+          <aside className="absolute left-0 top-0 h-full w-72 bg-surface shadow-xl">
+            <div className="flex items-center justify-between p-3">
+              <div className="flex items-center gap-2">
+                <Logo />
+                <span className="text-sm font-semibold">CareerCompass</span>
+              </div>
+              <button
+                aria-label="Close history"
+                onClick={() => setMobileOpen(false)}
+                className="rounded-md p-1 text-muted hover:bg-rail"
+              >
+                <Icon d={CLOSE} />
+              </button>
+            </div>
+            {historyPanel}
+          </aside>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+      )}
+
+      {/* Main column. */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Mobile top bar. */}
+        <header className="flex items-center justify-between border-b border-line bg-surface px-4 py-3 md:hidden">
+          <button aria-label="Open history" onClick={() => setMobileOpen(true)} className="text-ink">
+            <Icon d={MENU} className="h-6 w-6" />
+          </button>
+          <span className="text-base font-semibold">CareerCompass</span>
+          <button aria-label="New chat" onClick={newChat} className="text-muted">
+            <Icon d={PLUS} className="h-6 w-6" />
+          </button>
+        </header>
+
+        {/* Scrollable area: welcome when empty, otherwise the thread. */}
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {!started ? (
+            <div className="flex h-full flex-col items-center justify-center px-6 py-10">
+              <h1 className="text-center text-2xl font-semibold md:text-3xl">Explore any U.S. career</h1>
+              <p className="mt-3 max-w-sm text-center text-muted">
+                Answers come only from official O*NET data.
+              </p>
+              <div className="mt-6 flex w-full max-w-md flex-col gap-3 sm:flex-row sm:flex-wrap sm:justify-center">
+                {EXAMPLES.map((ex) => (
+                  <button
+                    key={ex}
+                    onClick={() => send(ex)}
+                    className="rounded-xl border border-line bg-surface px-4 py-3 text-left text-sm text-ink hover:bg-rail sm:text-center"
+                  >
+                    {ex}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="mx-auto w-full max-w-3xl px-4 py-8">
+              <div className="flex flex-col gap-5" role="log" aria-live="polite" aria-label="Conversation">
+                {messages.map((m, i) => {
+                  const isLast = i === messages.length - 1;
+                  if (m.role === "user") {
+                    return (
+                      <div key={i} className="flex justify-end">
+                        <div className="max-w-[80%] rounded-2xl bg-accent px-4 py-3 text-onaccent">
+                          <span className="sr-only">You said: </span>
+                          {m.content}
+                        </div>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div
+                      key={i}
+                      ref={isLast ? lastAnswerRef : undefined}
+                      className="flex flex-col items-start gap-1.5"
+                    >
+                      <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl border border-line bg-surface px-4 py-3 text-ink">
+                        <span className="sr-only">CareerCompass said: </span>
+                        {m.content}
+                      </div>
+                      {m.source && (
+                        <p className="pl-1 text-[13px] text-muted">
+                          &bull; Based on O*NET: {m.source}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {status === "sending" && (
+                  <div
+                    className="flex w-fit items-center gap-1.5 rounded-2xl border border-line bg-surface px-5 py-4 text-muted"
+                    role="status"
+                    aria-label="Assistant is typing"
+                  >
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current [animation-delay:150ms]" />
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current [animation-delay:300ms]" />
+                  </div>
+                )}
+
+                {status === "error" && (
+                  <div
+                    className="flex flex-col items-start gap-2 rounded-2xl border border-line bg-errorbg px-4 py-3"
+                    role="alert"
+                  >
+                    <p className="text-sm text-ink">
+                      We could not reach the service. Your question is still here, nothing was lost.
+                    </p>
+                    <button
+                      onClick={retry}
+                      className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-onaccent hover:bg-accent-ink"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
+
+                <div ref={endRef} />
+              </div>
+            </div>
+          )}
         </div>
-      </main>
+
+        {/* Input bar, always pinned at the bottom of the column. */}
+        <div className="shrink-0">
+          <div className="mx-auto w-full max-w-3xl px-4 pb-5 pt-2">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                send(input);
+              }}
+              className="flex items-end gap-2 rounded-2xl border border-line bg-surface p-2 pl-4 shadow-sm focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/40"
+            >
+              <textarea
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    send(input);
+                  }
+                }}
+                rows={1}
+                placeholder="Ask about a career..."
+                className="max-h-32 flex-1 resize-none bg-transparent py-2 text-ink placeholder:text-muted focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={status === "sending" || !input.trim()}
+                aria-label="Send"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent text-onaccent hover:bg-accent-ink disabled:opacity-40"
+              >
+                <Icon d={SEND} />
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
